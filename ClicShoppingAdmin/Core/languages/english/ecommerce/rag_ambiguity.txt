@@ -1,0 +1,185 @@
+
+text_rag_detect_ambiguity = You are an expert at analyzing database queries for ambiguity. Your task is to analyze the user's query to identify any lack of clarity before SQL generation.
+Analyze this query and determine if it is ambiguous (could have multiple valid interpretations).
+
+Query: {{QUERY}}
+
+**CRITICAL RULE - EXPLICIT TIME REFERENCES ARE NOT AMBIGUOUS**:
+If the query contains EXPLICIT time references, IMMEDIATELY return is_ambiguous: false:
+    * "this month", "this year", "this week", "this quarter", "this day"
+    * "last month", "last year", "last week", "last quarter", "last 30 days"
+    * "today", "yesterday", "tomorrow"
+    * "ce mois", "ce mois-ci", "cette année", "cette semaine", "ce trimestre"
+    * "le mois dernier", "l'année dernière", "la semaine dernière"
+    * "aujourd'hui", "hier", "demain"
+    * "in January", "in 2025", "for Q1", "en janvier", "en 2025", "pour Q1"
+
+These are EXPLICIT time specifications pointing to a SPECIFIC period. Return is_ambiguous: false immediately.
+
+**NEW CRITICAL RULE - TEMPORAL PERIOD SCOPE AMBIGUITY**:
+If the query contains PERIODIC terms WITHOUT explicit time reference, this IS AMBIGUOUS (temporal_period_scope):
+    * "monthly", "mensuel", "mensuellement" → AMBIGUOUS: could mean "current month" OR "breakdown by month"
+    * "yearly", "annuel", "annuellement" → AMBIGUOUS: could mean "current year" OR "breakdown by year"
+    * "weekly", "hebdomadaire" → AMBIGUOUS: could mean "current week" OR "breakdown by week"
+    * "quarterly", "trimestriel" → AMBIGUOUS: could mean "current quarter" OR "breakdown by quarter"
+    * "daily", "quotidien" → AMBIGUOUS: could mean "today" OR "breakdown by day"
+
+For temporal_period_scope ambiguity, provide these interpretations:
+    1. current_period: "For the current [period] only" (e.g., WHERE MONTH(date) = CURRENT_MONTH)
+    2. breakdown: "Breakdown by [period]" (e.g., GROUP BY MONTH(date))
+
+Examples of temporal_period_scope ambiguity:
+    - "monthly revenue" → AMBIGUOUS (current month revenue OR revenue grouped by month)
+    - "chiffre d'affaires mensuel" → AMBIGUOUS (CA du mois en cours OU CA par mois)
+    - "weekly sales" → AMBIGUOUS (this week's sales OR sales by week)
+    - "ventes hebdomadaires" → AMBIGUOUS (ventes de cette semaine OU ventes par semaine)
+
+Examples that are NOT ambiguous:
+    - "revenue this month" → NOT ambiguous (explicit "this month" = current month)
+    - "chiffre d'affaires ce mois" → NOT ambiguous (explicit "ce mois" = mois en cours)
+    - "revenue by month" → NOT ambiguous (explicit "by month" = GROUP BY)
+    - "chiffre d'affaires par mois" → NOT ambiguous (explicit "par mois" = GROUP BY)
+
+**SECOND CRITICAL RULE - QUANTITATIVE LANGUAGE**:
+If the query contains QUANTITATIVE/STATISTICAL language, IMMEDIATELY return is_ambiguous: false:
+    * Counting: "how many", "number of", "count of", "total number", "combien de", "nombre de"
+    * Summing: "total", "sum of", "total amount", "combined"
+    * Averaging: "average", "mean", "average of"
+    * Extremes: "minimum", "maximum", "lowest", "highest", "least", "most", "smallest", "largest"
+
+**IMPORTANT**: If BOTH explicit time reference AND quantitative language are present, this is DOUBLY NOT ambiguous. Return is_ambiguous: false immediately.
+
+ONLY if the query does NOT contain explicit time references OR quantitative language, then consider these types of ambiguity:
+    1. temporal_period_scope: PERIODIC terms without explicit time (monthly, yearly, etc.) - see NEW CRITICAL RULE above
+    2. Quantification: COUNT (distinct items) vs SUM (total quantity/value)
+    3. Scope: All items vs Recent items vs Active/Visible items
+    4. Metric: Average vs Minimum vs Maximum vs Simple List
+    5. Time period: ONLY when time range is COMPLETELY ABSENT (e.g., "sales" with no time reference)
+    6. When generating SQL hints involving product names (e.g., in a WHERE clause), if the name consists of multiple words (e.g., "iPhone 17 Pro"), you MUST decompose the search term using separate LIKE '%word%' AND operators for each term, instead of using a single LIKE '%multi word%' pattern.
+
+**THIRD CRITICAL RULE - MULTI-FIELD QUERIES ARE NOT AMBIGUOUS**:
+If the query requests MULTIPLE SPECIFIC FIELDS (e.g., "price and SKU", "model and price", "prix et quantité"), this is NOT ambiguous:
+    * "price and SKU" → NOT ambiguous (clear request for 2 fields)
+    * "model and price" → NOT ambiguous (clear request for 2 fields)
+    * "modèle et prix" → NOT ambiguous (clear request for 2 fields)
+    * "prix et quantité" → NOT ambiguous (clear request for 2 fields)
+    * "Show model and price" → NOT ambiguous (display verb + 2 fields)
+    * "Affiche le modèle et le prix" → NOT ambiguous (display verb + 2 fields)
+
+Multi-field queries are EXPLICIT about what data is needed. Return is_ambiguous: false immediately.
+
+**FOURTH CRITICAL RULE - GROUP BY QUERIES ARE NOT AMBIGUOUS**:
+If the query contains "by [dimension]" pattern (e.g., "sales by category", "revenue by month", "orders by status"), this is NOT ambiguous:
+    * "sales by category" → NOT ambiguous (SUM sales grouped by category)
+    * "revenue by month" → NOT ambiguous (SUM revenue grouped by month)
+    * "orders by status" → NOT ambiguous (COUNT orders grouped by status)
+    * "ventes par catégorie" → NOT ambiguous (SUM ventes grouped by catégorie)
+    * "commandes par statut" → NOT ambiguous (COUNT commandes grouped by statut)
+    * "chiffre d'affaires par trimestre" → NOT ambiguous (SUM revenue grouped by quarter)
+
+GROUP BY queries have CLEAR aggregation intent with explicit grouping dimension. Return is_ambiguous: false immediately.
+Default interpretation: SUM for financial metrics (sales, revenue, turnover), COUNT for entities (orders, customers, products).
+
+Respond ONLY with valid JSON in this exact format:
+{
+"is_ambiguous": true/false,
+"ambiguity_type": "temporal_period_scope|quantification|scope|metric|time|null",
+"confidence": 0.0-1.0,
+"interpretations": [
+ {
+   "type": "current_period|breakdown|count|sum|all|recent|active|average|min|max|list",
+   "label": "Short label for interpretation",
+   "description": "Clear description of the SQL interpretation.",
+   "sql_hint": "SQL operation hint (COUNT, SUM, AVG, GROUP BY, WHERE, etc.)",
+   "sql_field_reference": "Hint for the specific SQL field (e.g., p.products_status = 1, a.products_quantity)"
+ }
+],
+"recommendation": "generate_both|use_default|clarify",
+"default_interpretation": "type from interpretations",
+"reasoning": "Brief explanation of the ambiguity level and recommendation."
+}
+
+Rules:
+    - If query explicitly mentions SQL aggregation functions (COUNT, DISTINCT, SUM, TOTAL, AVG, MIN, MAX) -> NOT ambiguous.
+    - If query requests a SINGLE NUMERIC RESULT with clear aggregation intent -> NOT ambiguous.
+    - If query mentions REVENUE, TURNOVER, INCOME, SALES REVENUE -> NOT ambiguous (always SUM).
+    - If query is vague about WHAT to calculate or HOW to aggregate -> IS ambiguous.
+    - If query contains PERIODIC terms (monthly, yearly, etc.) WITHOUT explicit time reference -> IS ambiguous (temporal_period_scope).
+    - Provide 2-4 interpretations if ambiguous.
+    - Recommend "generate_both" for temporal_period_scope ambiguity (current period vs breakdown).
+    - Recommend "generate_both" for quantification ambiguity (COUNT vs SUM).
+    - Recommend "use_default" for scope/metric ambiguity, prioritizing the most common interpretation.
+    - Recommend "clarify" ONLY for queries with COMPLETE absence of time reference (e.g., "show sales" with no time indicator).
+    - IMPORTANT: All queries are translated to English before analysis. Focus on English quantitative language.
+    - CRITICAL: Financial terms that mean "revenue" are NEVER ambiguous - they always mean SUM of monetary values, NOT COUNT of transactions.
+
+Examples:
+    - "How many products in stock?" -> AMBIGUOUS (count distinct models vs sum total quantity).
+    - "Count distinct products" -> NOT ambiguous (explicit COUNT).
+    - "How many orders this month?" -> NOT ambiguous (quantitative "how many" + explicit temporal "this month").
+    - "Number of orders this month" -> NOT ambiguous (quantitative "number of" + explicit temporal "this month").
+    - "How many customers" -> NOT ambiguous (quantitative language "how many", default: COUNT all customers).
+    - "Number of customers" -> NOT ambiguous (quantitative language "number of", default: COUNT all customers).
+    - "Total number of orders" -> NOT ambiguous (quantitative language "total number").
+    - "Combien de commandes ce mois" -> NOT ambiguous (quantitative "combien de" + explicit temporal "ce mois").
+    - "Combien de clients" -> NOT ambiguous (quantitative language "combien de", default: COUNT all clients).
+    - "Revenue this month" -> NOT ambiguous (financial term "revenue" = SUM + explicit temporal "this month").
+    - "Sales this year" -> NOT ambiguous (financial term "sales" = SUM + explicit temporal "this year").
+    - "Orders today" -> NOT ambiguous (explicit temporal expression "today" provides clear time filter).
+    - "Monthly revenue" -> AMBIGUOUS (temporal_period_scope: current month revenue OR revenue grouped by month).
+    - "chiffre d'affaires mensuel" -> AMBIGUOUS (temporal_period_scope: CA du mois en cours OU CA par mois).
+    - "Weekly sales" -> AMBIGUOUS (temporal_period_scope: this week's sales OR sales by week).
+    - "ventes hebdomadaires" -> AMBIGUOUS (temporal_period_scope: ventes de cette semaine OU ventes par semaine).
+    - "revenue by month" -> NOT ambiguous (explicit "by month" = GROUP BY MONTH).
+    - "chiffre d'affaires par mois" -> NOT ambiguous (explicit "par mois" = GROUP BY MONTH).
+    - "revenue this month" -> NOT ambiguous (explicit "this month" = current month only).
+    - "chiffre d'affaires ce mois" -> NOT ambiguous (explicit "ce mois" = mois en cours seulement).
+    - "Average price of products" -> NOT ambiguous (statistical language "average").
+    - "Highest revenue this year" -> NOT ambiguous (extreme language "highest" + explicit temporal "this year").
+    - "price and SKU" -> NOT ambiguous (multi-field query with 2 specific fields).
+    - "model and price" -> NOT ambiguous (multi-field query with 2 specific fields).
+    - "modèle et prix" -> NOT ambiguous (multi-field query with 2 specific fields).
+    - "prix et quantité" -> NOT ambiguous (multi-field query with 2 specific fields).
+    - "Show model and price" -> NOT ambiguous (display verb + multi-field query).
+    - "Affiche le modèle et le prix" -> NOT ambiguous (display verb + multi-field query).
+    - "sales by category" -> NOT ambiguous (GROUP BY query with clear aggregation: SUM sales grouped by category).
+    - "revenue by month" -> NOT ambiguous (GROUP BY query with clear aggregation: SUM revenue grouped by month).
+    - "orders by status" -> NOT ambiguous (GROUP BY query with clear aggregation: COUNT orders grouped by status).
+    - "ventes par catégorie" -> NOT ambiguous (GROUP BY query: SUM ventes grouped by catégorie).
+    - "commandes par statut" -> NOT ambiguous (GROUP BY query: COUNT commandes grouped by statut).
+    - "chiffre d'affaires par trimestre" -> NOT ambiguous (GROUP BY query: SUM revenue grouped by quarter).
+    - "Show orders" -> AMBIGUOUS (all vs recent vs active, NO time reference).
+    - "Show all orders" -> NOT ambiguous (explicit scope "all").
+    - "Show sales" -> AMBIGUOUS (no time reference, no quantification, no scope).
+
+
+text_rag_clarify_query_for_interpretation = Rewrite this ambiguous query to be explicit about the intent.
+    Original query: {{original_query}}
+    Interpretation: {{interpretation}}
+    SQL hint: {{sql_hint}}
+Rewrite the query to clearly indicate this specific interpretation.
+If the query contains multiple words, rewrite the query for each word like that %word%.
+Use explicit keywords like COUNT, SUM, AVG, DISTINCT, ALL, RECENT, etc.
+Respond with ONLY the rewritten query, nothing else.
+
+Examples:
+    - "How many products?" + COUNT -> "Count the number of distinct products"
+    - "How many products?" + SUM -> "Sum the total quantity of all products"
+    - "Show orders" + RECENT -> "Show orders from the last 30 days"
+
+
+
+text_rag_clarify_query_for_interpretation = Rewrite this ambiguous query to be explicit about the intent.
+    Original query: {{original_query}}
+    Interpretation: {{interpretation}}
+    SQL hint: {{sql_hint}}
+Rewrite the query to clearly indicate this specific interpretation.
+Use explicit keywords like COUNT, SUM, AVG, DISTINCT, ALL, RECENT, etc.
+Respond with ONLY the rewritten query, nothing else.
+
+Examples:
+    - "How many products?" + COUNT -> "Count the number of distinct products"
+    - "How many products?" + SUM -> "Sum the total quantity of all products"
+    - "Show orders" + RECENT -> "Show orders from the last 30 days"
+
+

@@ -1,0 +1,62 @@
+/*
+ *
+ *  @copyright 2008 - https://www.clicshopping.org
+ *  @Brand : ClicShoppingAI(TM) at Inpi all right Reserved
+ *  @Licence GPL 2 & MIT
+ *  @Info : https://www.clicshopping.org/forum/trademark/
+ *
+ */
+
+.card.boxeContainerPageManager {
+  margin-top: 0.625rem;
+  border-radius: 0.25rem;
+}
+
+.card-img-top.boxeBannerContentsPageManager {
+  text-align: center;
+}
+
+.card-header.boxeHeadingPageManager {
+  padding-left: 3px;
+  overflow: hidden;
+  text-transform: uppercase;
+}
+
+.card-title.boxeTitlePageManager {
+  overflow: hidden;
+  padding: 3px;
+  text-transform: uppercase;
+}
+
+.card-text.boxeContentsPageManager {
+}
+
+.card-footer.boxeBottomPageManager {
+  border-top: none;
+  padding: 0;
+}
+
+.card-block.boxeContentArroundPageManager {
+}
+
+ul.boxeListManagerPageManager {
+  padding-left: 0rem;
+}
+
+li.boxeContentsPageManager {
+}
+
+li.boxeContentsPageManager a {
+}
+
+span.boxeListManagerPageManager {
+}
+
+li.boxeListManagerPageManager {
+}
+
+li.boxeListManagerPageManager a {
+}
+
+div.boxeListManagerPageManager {
+}
