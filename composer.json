@@ -11,7 +11,7 @@
         "ext-pdo": "*",
         "daveearley/daves-email-validation-tool": "^1.2",
         "nyholm/psr7": "^1.8",
-        "setasign/fpdf": "^1.8",
+        "setasign/fpdf": "^1.9",
         "ext-xml": "*",
         "phpxmlrpc/phpxmlrpc": "^4.11",
         "doctrine/migrations": "^3.9",
